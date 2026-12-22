@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glowing lilies</title>
+<style>
+  html, body { margin: 0; height: 100%; background: rgb(4,2,3); }
+  canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Glowing pink lilies drawn with text characters. Tap to replay."></canvas>
+<script>
+const COLS = 150, CW = 5, CH = 7, HALF = 8 / 9;
+const ROWS = Math.round(2 * HALF * COLS * CW / CH), N = COLS * ROWS;
+const TAU = Math.PI * 2;
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+cv.width = COLS * CW; cv.height = ROWS * CH;
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const add = (a, b, k = 1) => a.map((v, i) => v + b[i] * k);
+const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const world = (x, y, z = 0) => [x - 0.5, HALF - y, z];
+let seed = 11;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const bez = (p, t) => p[0].map((_, i) => (1-t)**3*p[0][i] + 3*(1-t)**2*t*p[1][i] + 3*(1-t)*t*t*p[2][i] + t**3*p[3][i]);
+
+// Light collected per character cell: red, green, blue, and which character set
+const light = new Float32Array(N * 3), kind = new Uint8Array(N);
+const AREA = CH / CW / (COLS * COLS);
+let sway = 0;
+function dot(p, color, power, k) {
+  const c = Math.cos(sway), s = Math.sin(sway);
+  const x = p[0]*c + p[2]*s;
+  const col = Math.floor((0.5 + x) * COLS), row = Math.floor((HALF - p[1]) * COLS * CW / CH);
+  if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return;
+  const i = row * COLS + col;
+  light[3*i] += color[0]*power; light[3*i+1] += color[1]*power; light[3*i+2] += color[2]*power;
+  if (power > 0.08) kind[i] = k;
+}
+
+// Petals
+const PROFILE = { open: [[24,44,64,84,106,132], [28,50,70,92,116,142]], closed: [24,14,4,-4,-10,-15] };
+const knot = (a, s) => { const x = s * 5, i = Math.min(4, Math.floor(x)); return a[i] + (a[i+1]-a[i]) * (x-i); };
+const S = 90, M = 34;
+function lily(spec) {
+  const [x, y, z, axis, size, spin, t0, t1] = spec;
+  const a = norm(axis), side = norm(cross(a, [0,0,1])), front = cross(side, a);
+  const c = Math.cos(spin*TAU/360), s = Math.sin(spin*TAU/360);
+  return { center: world(x, y, z), size, t0, t1,
+           X: add(side.map(v => v*c), front, s), Y: a, Z: add(front.map(v => v*c), side, -s) };
+}
+const lilies = [
+  lily([0.53, 0.59, 0.00, [0.03,0.62,0.78], 0.52, 8, 1.6, 3.5]),
+  lily([0.29, 1.13, 0.06, [-0.50,0.42,0.75], 0.49, 22, 1.0, 3.0])
+];
+const place = (f, x, y, z) => f.center.map((v, i) => v + x*f.X[i] + y*f.Y[i] + z*f.Z[i]);
+
+function drawLily(f, time, phase) {
+  const fill = (time - f.t0) / (f.t1 - f.t0) * 1.25;
+  if (fill <= 0) return 0;
+  const bloom = smooth(f.t0 + 0.25*(f.t1-f.t0), f.t1, time) * (1 - 0.02*(1-Math.cos(phase)));
+  for (let k = 0; k < 6; k++) {
+    const sepal = k % 2, width = sepal ? 0.23 : 0.31, phi = TAU*k/6;
+    let r = 0.05, h = 0, prev = [];
+    for (let j = 0; j <= S; j++) {
+      const u = j / S;
+      const th = (knot(PROFILE.closed, u)*(1-bloom) + knot(PROFILE.open[sepal], u)*bloom) * TAU/360;
+      r += Math.sin(th)/S; h += Math.cos(th)/S;
+      const shape = Math.max(0, Math.sin(Math.PI*(0.07+0.93*u)**0.95))**0.8;
+      for (let m = 0; m < M; m++) {
+        const v = m/(M-1)*2 - 1, av = Math.abs(v);
+        const lift = (0.17*v*v - 0.055*Math.exp(-((v/0.16)**2))) * shape * width/0.29
+                   + 0.05*Math.sin(17*u + k + Math.sign(v)) * av**2.5 * shape;
+        const rad = r - lift*Math.cos(th), ht = h + lift*Math.sin(th);
+        const across = v*shape*width*(0.55+0.45*bloom);
+        const p = place(f, (rad*Math.cos(phi) - across*Math.sin(phi))*f.size, ht*f.size,
+                           (rad*Math.sin(phi) + across*Math.cos(phi))*f.size);
+        const q = prev[m], last = prev.last;
+        prev[m] = p;
+        prev.last = p;
+        if (!q || !m) continue;
+        // Area of this small patch keeps brightness even
+        const area = Math.hypot(...cross(add(p, q, -1), add(p, last, -1)));
+        const rim = Math.max(smooth(0.91, 1, av), smooth(0.95, 1, u));
+        const mid = Math.exp(-((v/0.07)**2)) * smooth(0.95, 0.3, u);
+        const vein = (0.5 + 0.5*Math.cos(Math.PI*7*v + 2.5*u*Math.sign(v)))**12 * smooth(0.08,0.3,u) * smooth(0.98,0.7,u);
+        const throat = smooth(0.3, 0.04, u);
+        let color = mix([242,98,162], [208,46,124], 0.75*Math.exp(-(((av-0.45)/0.26)**2)));
+        color = mix(color, [255,196,218], Math.max(0.6*mid, 0.7*vein));
+        color = mix(color, [255,232,224], throat);
+        color = mix(color, [255,228,242], rim);
+        const glow = 0.53 + rim + 0.5*mid + 0.45*vein + 0.3*throat;
+        const reveal = smooth(u, u+0.15, fill) * (0.3 + 0.7*bloom*bloom);
+        dot(p, color, glow*reveal*area/AREA, 1);
+      }
+    }
+  }
+  // Stamens
+  for (let k = 0; k < 7; k++) {
+    const ang = TAU*(k+0.5)/6, pistil = k === 6;
+    const reach = (pistil ? 0.84 : 0.70) * f.size * (0.35+0.65*bloom), out = (pistil ? 0.1 : 0.24) * f.size * bloom;
+    const ox = Math.cos(ang)*out, oz = Math.sin(ang)*out;
+    const path = [[0,0.02,0], [ox*0.17,reach*0.4,oz*0.17], [ox*0.38,reach*0.8,oz*0.38], [ox,reach,oz]];
+    for (let j = 0; j <= 90; j++) dot(place(f, ...bez(path, j/90)), [255,230,222], 0.9*smooth(0.2,1,fill), 1);
+    for (let j = 0; j < 60; j++) {
+      const t = (j%20)/19*2 - 1;
+      dot(place(f, ox + t*0.03, reach + (j/20|0)*0.004, oz), pistil ? [246,214,206] : [232,150,72], 0.8*smooth(0.55,0.9,bloom), 1);
+    }
+  }
+  return bloom;
+}
+
+// Stems, leaves, fibres and the bud
+function line(pts, color, power, time, start, len, width = 0) {
+  const path = pts.map(p => world(...p));
+  const grown = (time - start) / len;
+  for (let j = 0; j <= 420; j++) {
+    const u = j/420;
+    if (u > grown) break;
+    const p = bez(path, u), w = width * Math.sin(Math.PI*u)**0.7;
+    if (!width) { dot(p, color, power, 2); continue; }
+    for (let m = -6; m <= 6; m++) dot([p[0] + w*m/12, p[1] + w*m/6, p[2]], color, Math.abs(m) === 6 || !m ? power*2.2 : power*0.5, 2);
+  }
+}
+const stems = [[[0.54,0.66],[0.56,0.98],[0.60,1.38],[0.61,1.84]], [[0.33,1.17],[0.44,1.36],[0.56,1.58],[0.59,1.84]], [[0.69,1.31],[0.68,1.47],[0.65,1.64],[0.62,1.84]]];
+const leaves = [[[0.55,0.84],[0.68,0.76],[0.82,0.71],[0.95,0.62]], [[0.58,1.34],[0.72,1.24],[0.85,1.16],[0.97,1.03]], [[0.56,1.50],[0.43,1.43],[0.30,1.37],[0.17,1.24]]];
+const targets = [[0.53,0.64],[0.33,1.17],[0.69,1.31],[0.93,0.63],[0.96,1.04],[0.12,1.30],[0.10,0.92],[0.88,0.90],[0.42,0.82],[0.82,1.38]];
+const fibers = Array.from({length: 80}, (_, i) => {
+  const [tx, ty] = targets[i % targets.length];
+  const x = tx + (rand()-0.5)*0.1, y = ty + (rand()-0.5)*0.1;
+  return [[[0.6,1.84], [0.6+(rand()-0.5)*0.2, 1.45], [x+(rand()-0.5)*0.3, y+0.2], [x,y]],
+          [[214,240,180],[255,238,204],[255,214,168],[255,192,212]][i%4], 0.1+rand()*0.35, rand()*0.9];
+});
+function drawBud(time) {
+  const fill = (time - 1.3) / 1.5;
+  const base = world(0.69, 1.31, 0.03), axis = norm([0.36,0.90,0.25]), side = norm(cross(axis,[0,0,1]));
+  const front = cross(side, axis);
+  for (let j = 0; j <= 110 && j/110 < fill; j++) {
+    const u = j/110, r = 0.098*Math.max(Math.max(0, Math.sin(Math.PI*u**1.6))**0.7, 0.14*(1-u));
+    for (let m = 0; m < 60; m++) {
+      const a = TAU*m/60, seam = Math.exp(-(1+Math.cos(3*(a+0.87*u)))/0.05);
+      const p = add(add(add(base, axis, u*0.56), side, r*Math.cos(a)), front, r*Math.sin(a));
+      dot(p, mix([226,96,150], [255,228,242], seam), 0.3 + 0.5*seam, 1);
+    }
+  }
+}
+
+// Smoke, sparkles
+function drawSmoke(time) {
+  const fade = smooth(0.3, 2.5, time), t = time*TAU/11;
+  for (let row = 0, i = 0; row < ROWS; row++) for (let col = 0; col < COLS; col++, i++) {
+    const x = col/COLS, y = row/ROWS*2*HALF;
+    const w = Math.sin(x*9 + Math.sin(y*5 + t)*1.6) + Math.sin(y*4 - t + Math.sin(x*7)*2);
+    const v = Math.max(0, Math.cos(w*5 - t))**8;
+    const near = Math.exp(-(((x-0.5)/0.34)**2) - (((y-0.95)/0.55)**2));
+    const e = 70*v*near*fade;
+    light[3*i] = e*0.9; light[3*i+1] = e*0.48; light[3*i+2] = e*0.6;
+  }
+}
+const sparks = Array.from({length: 170}, () => [world(0.08+rand()*0.84, 0.25+rand()*1.3), rand()*TAU, 1 + (rand()*3|0)]);
+function drawSparks(time, phase) {
+  if (time < 3) return;
+  for (const [p, off, rate] of sparks) {
+    const tw = smooth(0.7, 1, 0.5 + 0.5*Math.sin(rate*phase + off));
+    if (tw < 0.05) continue;
+    dot(p, [255,250,255], tw, 3);
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) dot([p[0]+dx/COLS, p[1]+dy*CH/CW/COLS, p[2]], [255,250,255], tw*0.6, 3);
+  }
+}
+
+// Characters
+const RAMPS = [" .,:;~", ".,:;+*#", ".,:;+*", ".+*"];
+const atlas = {};
+for (const ch of new Set(RAMPS.join(""))) {
+  const g = new OffscreenCanvas(CW, CH).getContext("2d");
+  g.font = "bold 8px Consolas, monospace"; g.textBaseline = "middle"; g.fillStyle = "#fff";
+  g.fillText(ch, 0, CH/2);
+  const d = g.getImageData(0, 0, CW, CH).data;
+  atlas[ch] = Array.from({length: CW*CH}, (_, i) => ch === " " ? 0 : 0.45 + 0.55*d[4*i+3]/255);
+}
+const img = ctx.createImageData(cv.width, cv.height);
+const small = new OffscreenCanvas(COLS, ROWS), sg = small.getContext("2d"), simg = sg.createImageData(COLS, ROWS);
+const tiny = new OffscreenCanvas(COLS/3, Math.round(ROWS/3)), tg = tiny.getContext("2d");
+
+function render() {
+  const px = img.data, W = cv.width;
+  for (let i = 0; i < N; i++) {
+    let r = light[3*i], g = light[3*i+1], b = light[3*i+2];
+    const l = 0.3*r + 0.59*g + 0.11*b, shown = 255*(1-Math.exp(-l/255)), k = shown/Math.max(l, 0.001)*1.1;
+    const white = 0.85*smooth(520, 1800, l);
+    r = r*k + (shown - r*k)*white; g = g*k + (shown - g*k)*white; b = b*k + (shown - b*k)*white;
+    const ramp = RAMPS[kind[i]], glyph = atlas[shown < 7 ? " " : ramp[Math.min(ramp.length-1, shown/255*ramp.length | 0)]];
+    const x0 = (i % COLS)*CW, y0 = (i/COLS | 0)*CH;
+    for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) {
+      const o = 4*((y0+y)*W + x0+x), a = glyph[y*CW+x];
+      px[o] = 4 + r*a; px[o+1] = 2 + g*a; px[o+2] = 3 + b*a; px[o+3] = 255;
+    }
+    simg.data.set([r, g*0.75, b*0.9, 255], 4*i);
+  }
+  ctx.putImageData(img, 0, 0);
+  sg.putImageData(simg, 0, 0);
+  tg.drawImage(small, 0, 0, tiny.width, tiny.height);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = 0.3; ctx.drawImage(small, 0, 0, W, cv.height);
+  ctx.globalAlpha = 0.45; ctx.drawImage(tiny, 0, 0, W, cv.height);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+}
+
+let began = performance.now(), lastDraw = 0;
+cv.onclick = () => { began = performance.now(); };
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - lastDraw < 33) return;
+  lastDraw = now;
+  const time = Math.max(0, (now - began)/1000), phase = TAU*(time-4)/11;
+  sway = 5*TAU/360*Math.sin(phase);
+  kind.fill(0);
+  drawSmoke(time);
+  for (const s of stems) line(s, [160,200,140], 0.45, time, 0, 1.4);
+  for (const l of leaves) line(l, [170,220,155], 0.4, time, 0.9, 1, 0.06);
+  for (const [p, color, power, start] of fibers) line(p, color, power, time, start, 1.4);
+  drawBud(time);
+  for (const f of lilies) drawLily(f, time, phase);
+  drawSparks(time, phase);
+  render();
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
