@@ -33,10 +33,11 @@ const bez = (p, t) => p[0].map((_, i) => (1-t)**3*p[0][i] + 3*(1-t)**2*t*p[1][i]
 const light = new Float32Array(N * 3), kind = new Uint8Array(N);
 const AREA = CH / CW / (COLS * COLS);
 let sway = 0;
+const ZOOM = 0.82, SHIFT = 0.025; // smaller ZOOM = more space around the flowers
 function dot(p, color, power, k) {
   const c = Math.cos(sway), s = Math.sin(sway);
-  const x = p[0]*c + p[2]*s;
-  const col = Math.floor((0.5 + x) * COLS), row = Math.floor((HALF - p[1]) * COLS * CW / CH);
+  const x = (p[0]*c + p[2]*s)*ZOOM + SHIFT;
+  const col = Math.floor((0.5 + x) * COLS), row = Math.floor((HALF - p[1]*ZOOM) * COLS * CW / CH);
   if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return;
   const i = row * COLS + col;
   light[3*i] += color[0]*power; light[3*i+1] += color[1]*power; light[3*i+2] += color[2]*power;
@@ -96,7 +97,7 @@ function drawLily(f, time, phase) {
         color = mix(color, [255,228,242], rim);
         const glow = 0.53 + rim + 0.5*mid + 0.45*vein + 0.3*throat;
         const reveal = smooth(u, u+0.15, fill) * (0.3 + 0.7*bloom*bloom);
-        dot(p, color, glow*reveal*area/AREA, 1);
+        dot(p, color, glow*reveal*ZOOM*ZOOM*area/AREA, 1);
       }
     }
   }
@@ -169,7 +170,7 @@ function drawSparks(time, phase) {
     const tw = smooth(0.7, 1, 0.5 + 0.5*Math.sin(rate*phase + off));
     if (tw < 0.05) continue;
     dot(p, [255,250,255], tw, 3);
-    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) dot([p[0]+dx/COLS, p[1]+dy*CH/CW/COLS, p[2]], [255,250,255], tw*0.6, 3);
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) dot([p[0]+dx/COLS/ZOOM, p[1]+dy*CH/CW/COLS/ZOOM, p[2]], [255,250,255], tw*0.6, 3);
   }
 }
 
